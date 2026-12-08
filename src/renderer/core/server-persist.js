@@ -1,11 +1,11 @@
-// 서버 목록 영속화(F-602) — 서버 레코드/그룹 순서/접힌 그룹을 main의 servers:* IPC로 저장·복원한다.
-// 비밀번호 등 인증정보는 애초에 SERVERS에 없고(F-601), 런타임 상태(status/since/auth)와 메모(memo —
-// 별도 memo-store가 저장)는 저장 대상에서 뺀다. 변경 감지는 직렬화 문자열 비교로 하므로 렌더만 다시 한
-// 경우나 다른 창이 읽기만 한 경우에는 디스크에 쓰지 않는다.
+// Renderer state is saved in the main process. Each window uses the revision it
+// loaded so that a detached window cannot overwrite a more recent list.
 var hasServerBridge = !!(window.onegyeok && window.onegyeok.servers);
-var serverPersistReady = false;   // 초기 로드가 끝나기 전에는 빈 목록으로 디스크를 덮어쓰지 않는다
+var serverPersistReady = false;
+var serverRevision = null;
 var lastPersistedJson = '';
 var persistTimer = null;
+var persistQueue = Promise.resolve(true);
 var NON_PERSISTED_SERVER_FIELDS = ['status', 'since', 'auth', 'memo'];
 
 function serializeServerState(){
@@ -23,21 +23,53 @@ function serializeServerState(){
   });
 }
 
-function persistServersNow(){
-  persistTimer = null;
-  if(!hasServerBridge || !serverPersistReady) return;
-  var json = serializeServerState();
-  if(json === lastPersistedJson) return;
-  lastPersistedJson = json;
-  window.onegyeok.servers.save(JSON.parse(json)).then(function(res){
-    if(!res || !res.ok){
-      lastPersistedJson = ''; // 다음 변경 때 재시도
-      console.error('[servers] 저장 실패', res && res.error);
-    }
-  }).catch(function(err){
-    lastPersistedJson = '';
-    console.error('[servers] 저장 실패', err);
+function showServerStoreNotice(message){
+  ['serverStoreNotice', 'manageStoreNotice'].forEach(function(id){
+    var notice = document.getElementById(id);
+    notice.textContent = message || '';
+    notice.hidden = !message;
   });
+}
+
+function applyServerState(data){
+  var previous = new Map(SERVERS.map(function(s){ return [s.id, s]; }));
+  SERVERS = data.servers.map(function(server){
+    var old = previous.get(server.id);
+    return Object.assign(old || { status: 'off', since: '연결 안 됨' }, server, { auth: authLabel(server) });
+  });
+  GROUP_ORDER = data.groupOrder.slice();
+  collapsedGroups = new Set(data.collapsed);
+  lastPersistedJson = serializeServerState();
+}
+
+function persistServersNow(){
+  if(persistTimer) clearTimeout(persistTimer);
+  persistTimer = null;
+  if(!hasServerBridge || !serverPersistReady) return Promise.resolve(false);
+  var json = serializeServerState();
+  persistQueue = persistQueue.then(async function(){
+    if(!serverPersistReady) return false;
+    if(json === lastPersistedJson) return true;
+    try {
+      var result = await window.onegyeok.servers.save(JSON.parse(json), serverRevision);
+      if(result.ok){
+        lastPersistedJson = json;
+        serverRevision = result.revision;
+        showServerStoreNotice('');
+        return true;
+      }
+      if(result.error === 'changed'){
+        serverPersistReady = false;
+        showServerStoreNotice('다른 창에서 서버 목록을 변경했습니다. 이 창을 다시 열어 주세요.');
+        return false;
+      }
+    } catch(err){
+      console.error('[servers] 저장 요청 실패', err);
+    }
+    showServerStoreNotice('서버 목록을 저장하지 못했습니다. 기존 저장 파일과 백업을 확인해 주세요.');
+    return false;
+  });
+  return persistQueue;
 }
 
 function schedulePersistServers(){
@@ -46,27 +78,26 @@ function schedulePersistServers(){
   persistTimer = setTimeout(persistServersNow, 200);
 }
 
-// 저장된 목록을 SERVERS/GROUP_ORDER/collapsedGroups에 채운다. 항상 resolve(저장 파일이 없거나 깨져도 빈 목록으로 진행).
-function loadPersistedServers(){
-  if(!hasServerBridge){ serverPersistReady = true; return Promise.resolve(); }
-  return window.onegyeok.servers.load().then(function(data){
-    if(data && Array.isArray(data.servers)){
-      SERVERS = data.servers.map(function(s){
-        s.status = 'off';
-        s.since = '연결 안 됨';
-        s.auth = authLabel(s);
-        return s;
-      });
-      GROUP_ORDER = Array.isArray(data.groupOrder) ? data.groupOrder.slice() : [];
-      SERVERS.forEach(function(s){ if(GROUP_ORDER.indexOf(s.group) === -1) GROUP_ORDER.push(s.group); });
-      collapsedGroups = new Set(Array.isArray(data.collapsed) ? data.collapsed : []);
+async function loadPersistedServers(){
+  if(!hasServerBridge) return;
+  try {
+    var result = await window.onegyeok.servers.load();
+    serverRevision = result.revision;
+    if(result.ok){
+      applyServerState(result.data);
+      serverPersistReady = true;
+      var messages = {
+        recovered: '이전 저장 파일에서 서버 목록을 복구했습니다.',
+        'migration-failed': '기존 목록을 불러왔지만 새 방식으로 저장하지 못했습니다. 서버 관리에서 백업을 내보내 주세요.',
+        'recovery-save-failed': '백업을 읽었지만 기본 저장 파일로 복원하지 못했습니다. 서버 관리에서 백업을 내보내 주세요.'
+      };
+      showServerStoreNotice(messages[result.warning]);
+      return;
     }
-  }).catch(function(err){
-    console.error('[servers] 불러오기 실패 — 빈 목록으로 시작', err);
-  }).then(function(){
-    lastPersistedJson = serializeServerState();
-    serverPersistReady = true;
-  });
+  } catch(err){
+    console.error('[servers] 불러오기 요청 실패', err);
+  }
+  showServerStoreNotice('저장된 서버 목록을 읽지 못했습니다. 기존 파일은 보존했습니다. 서버 관리에서 백업을 가져올 수 있습니다.');
 }
 
 window.addEventListener('beforeunload', function(){ if(persistTimer) persistServersNow(); });

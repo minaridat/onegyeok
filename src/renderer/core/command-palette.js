@@ -15,9 +15,9 @@ function renderPalette(q){
     return !q || s.id.toLowerCase().indexOf(q.toLowerCase()) > -1;
   });
   paletteList.innerHTML = items.map(function(s, i){
-    return '<div class="palette-item'+(i===0?' hi':'')+'" data-id="'+s.id+'">' +
+    return '<div class="palette-item'+(i===0?' hi':'')+'" data-id="'+escapeHtml(s.id)+'">' +
       '<span class="proto-chip sm proto-'+s.proto+'">'+PROTO[s.proto].icon+'</span>' +
-      '<span>'+s.id+'</span><span class="grp">'+s.group+' · '+PROTO[s.proto].label+'</span></div>';
+      '<span>'+escapeHtml(s.id)+'</span><span class="grp">'+escapeHtml(s.group)+' · '+PROTO[s.proto].label+'</span></div>';
   }).join('') || '<div class="palette-item" style="color:var(--text-faint)">결과 없음</div>';
 }
 

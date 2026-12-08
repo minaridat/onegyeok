@@ -87,6 +87,11 @@ function windowOptions(ctx, position) {
   return opts;
 }
 
+function flushServerPersistence(win) {
+  if (win.isDestroyed() || win.webContents.isLoadingMainFrame() || win.webContents.isCrashed()) return Promise.resolve();
+  return win.webContents.executeJavaScript('typeof persistServersNow === "function" && persistServersNow()');
+}
+
 // initialTabs: null(평소 데모 시드 부팅) 또는 [{tabId, serverId, protocol}, ...](분리된 창).
 // position: {x, y} — 실시간 드래그로 만드는 창의 초기 좌표(선택, 없으면 OS 기본 위치).
 function createAppWindow(ctx, initialTabs, position) {
@@ -114,6 +119,18 @@ function createAppWindow(ctx, initialTabs, position) {
   // 보조 창(initialTabs가 있던 창)이 닫히면 그 창이 들고 있던 세션을 전부 끊는다. app.quit()의
   // before-quit → disconnectAllProtocols()는 이와 별개로 이미 전부 끊으므로 여기서 또 끊을
   // 필요 없다 — isQuitting 플래그로 그 경로와 겹치지 않게 막는다.
+  let flushing = false;
+  let flushed = false;
+  win.on('close', (event) => {
+    if (ctx.isQuitting() || flushed) return;
+    event.preventDefault();
+    if (flushing) return;
+    flushing = true;
+    flushServerPersistence(win).catch(() => {}).finally(() => {
+      flushed = true;
+      if (!win.isDestroyed()) win.close();
+    });
+  });
   win.on('closed', () => {
     appWindows.delete(win);
     positionTracking.delete(win.id); // 안전망 — 보통은 completeTearOffDrag에서 미리 떼지만 혹시 몰라서
@@ -149,6 +166,6 @@ function getInitialTabsFor(webContentsId) {
 }
 
 module.exports = {
-  createAppWindow, moveSessionToWindow, getInitialTabsFor, appWindows,
+  createAppWindow, moveSessionToWindow, getInitialTabsFor, appWindows, flushServerPersistence,
   updatePositionTarget, stopPositionTracking,
 };

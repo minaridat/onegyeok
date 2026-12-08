@@ -68,7 +68,7 @@ function ensurePane(tabId, serverId, protocolOverride, mode, handoff){
   el.className = 'pane placeholder-pane proto-' + proto;
   el.innerHTML =
     '<div class="ph-icon">'+PROTO[proto].icon+'</div>' +
-    '<div class="ph-title">'+serverId+'</div>' +
+    '<div class="ph-title">'+escapeHtml(serverId)+'</div>' +
     '<div class="ph-desc">'+PROTO[proto].label+' 세션이 여기에 표시됩니다.</div>';
   panes.appendChild(el);
   return el;

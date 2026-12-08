@@ -469,7 +469,7 @@ registerProtocol('ssh', {
     renderExtra: function(container, existingServer){
       var currentId = existingServer ? existingServer.id : null;
       var jumpOpts = SERVERS.filter(function(s){ return s.protocol === 'ssh' && s.id !== currentId; })
-        .map(function(s){ return '<option value="'+s.id+'">'+escapeHtml(s.name)+'</option>'; }).join('');
+        .map(function(s){ return '<option value="'+escapeHtml(s.id)+'">'+escapeHtml(s.name)+'</option>'; }).join('');
       container.innerHTML =
         '<label id="row-f-auth-method">인증 방식' +
           '<select id="f-auth-method"><option value="password">비밀번호</option><option value="publickey">SSH Key</option></select>' +

@@ -50,8 +50,8 @@ function renderManageTable(){
   } else {
     tbody.innerHTML = list.map(function(s){
       var checked = selectedManageIds.has(s.id) ? ' checked' : '';
-      return '<tr data-id="'+s.id+'">' +
-        '<td><input type="checkbox" class="row-check" data-id="'+s.id+'"'+checked+'></td>' +
+      return '<tr data-id="'+escapeHtml(s.id)+'">' +
+        '<td><input type="checkbox" class="row-check" data-id="'+escapeHtml(s.id)+'"'+checked+'></td>' +
         '<td><div class="row-name"><span class="proto-chip sm proto-'+s.protocol+'">'+PROTO[s.protocol].icon+'</span>'+escapeHtml(s.name)+'</div></td>' +
         '<td>'+escapeHtml(s.group)+'</td>' +
         '<td>'+PROTO[s.protocol].label+'</td>' +
@@ -60,8 +60,8 @@ function renderManageTable(){
         '<td>'+escapeHtml(s.auth || '—')+'</td>' +
         '<td>'+escapeHtml(s.since || '-')+'</td>' +
         '<td><div class="manage-row-actions">' +
-          '<button class="manage-icon-btn" data-edit="'+s.id+'" title="편집"><svg class="icon" viewBox="0 0 20 20" style="width:14px;height:14px"><path d="M4 16l.7-3L14 3.7a1.5 1.5 0 0 1 2.1 0l.2.2a1.5 1.5 0 0 1 0 2.1L7 15.3 4 16z"></path></svg></button>' +
-          '<button class="manage-icon-btn danger" data-del="'+s.id+'" title="삭제"><svg class="icon" viewBox="0 0 20 20" style="width:14px;height:14px"><path d="M4 6h12M8 6V4.5A1.5 1.5 0 0 1 9.5 3h1A1.5 1.5 0 0 1 12 4.5V6M5.5 6l.6 10a1.5 1.5 0 0 0 1.5 1.4h4.8a1.5 1.5 0 0 0 1.5-1.4L14.5 6"></path></svg></button>' +
+          '<button class="manage-icon-btn" data-edit="'+escapeHtml(s.id)+'" title="편집"><svg class="icon" viewBox="0 0 20 20" style="width:14px;height:14px"><path d="M4 16l.7-3L14 3.7a1.5 1.5 0 0 1 2.1 0l.2.2a1.5 1.5 0 0 1 0 2.1L7 15.3 4 16z"></path></svg></button>' +
+          '<button class="manage-icon-btn danger" data-del="'+escapeHtml(s.id)+'" title="삭제"><svg class="icon" viewBox="0 0 20 20" style="width:14px;height:14px"><path d="M4 6h12M8 6V4.5A1.5 1.5 0 0 1 9.5 3h1A1.5 1.5 0 0 1 12 4.5V6M5.5 6l.6 10a1.5 1.5 0 0 0 1.5 1.4h4.8a1.5 1.5 0 0 0 1.5-1.4L14.5 6"></path></svg></button>' +
         '</div></td></tr>';
     }).join('');
   }

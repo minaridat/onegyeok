@@ -412,6 +412,9 @@
   .manage-search input{border:none;background:transparent;outline:none;color:var(--text);font-size:var(--fs-sm);width:100%;}
   .manage-filters select{background:var(--bg-sunken);border:1px solid var(--border);border-radius:7px;padding:6px 8px;
     font-size:var(--fs-sm);color:var(--text);}
+  .server-store-notice,.server-backup-status{margin:0;padding:8px 12px;font-size:var(--fs-xs);line-height:1.45;}
+  .server-store-notice{background:var(--bg-sunken);color:var(--danger);}
+  .server-backup-status{background:var(--bg-sunken);color:var(--text);}
   .manage-table-wrap{flex:1;overflow:auto;}
   .manage-table{width:100%;border-collapse:collapse;font-size:var(--fs-sm);}
   .manage-table thead th{position:sticky;top:0;background:var(--bg-sunken);text-align:left;font-size:var(--fs-2xs);

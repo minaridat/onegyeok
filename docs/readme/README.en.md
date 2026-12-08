@@ -176,7 +176,7 @@ The **Shortcuts** (단축키) tab of the right-hand panel lists every macOS and 
 **Also:**
 
 - **No stored passwords** — passwords and key passphrases live in memory for one connection only (built for ISMS audits).
-- **Encrypted server list** — hosts, groups and notes are encrypted with the OS keychain and survive restarts.
+- **Encrypted server list** — hosts, groups and notes are encrypted and survive restarts. Server Management can export a backup.
 - **Many sessions per server** — clicking a server again always opens a new tab and a new connection.
 - **Multiple windows** — drag a tab out of the window to detach it. The window title shows the open session count, e.g. `onegyeok 6`.
 - **All connections end when the app quits** — nothing silently stays alive.
@@ -292,13 +292,13 @@ Mouse: drag a tab to an edge to **merge** · drag a pane header to the tab bar t
 <details>
 <summary><b>Are passwords really never stored?</b></summary>
 
-Never. You type them on every connection; they are used from memory for that one connection and discarded. Only the server list, notes and quick-connect history (host, port, user) are stored, encrypted with the OS keychain.
+Never. You type them on every connection; they are used from memory for that one connection and discarded. Only the server list, notes and quick-connect history (host, port, user) are stored, encrypted.
 </details>
 
 <details>
 <summary><b>Will my server list show up on another Mac/PC?</b></summary>
 
-No. The encryption key stays in that computer's login keychain (DPAPI on Windows) and is not synced through iCloud Keychain, so register servers on each computer. Copying `servers.dat` alone will not open on another machine.
+There is no automatic sync. Export an encrypted backup from **Server Management**, then import it on the other Mac/PC using the backup password.
 </details>
 
 <details>
@@ -327,6 +327,6 @@ Delete `~/Library/Application Support/onegyeok` (Windows: `%APPDATA%\onegyeok`) 
 ## Security summary
 
 - Passwords and key passphrases are never stored in any form.
-- The server list and notes are encrypted via Electron `safeStorage` on top of the OS credential store (macOS Keychain / Windows DPAPI).
+- Server lists use machine-scoped DPAPI on Windows and AES-256-GCM with a private profile key on macOS. This keeps the list readable after a login password reset on the same profile. Notes still use Electron `safeStorage`.
 - Web console cookies live in per-tab in-memory partitions and never reach disk; there is no credential autofill.
 - Quitting the app ends every SSH/SQL/RDP/VNC/SFTP connection without exception.

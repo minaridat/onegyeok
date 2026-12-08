@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, safeStorage, dialog } = require('electron');
 const { wireAll, disconnectAllProtocols } = require('./core/protocol-registry');
 const windowRegistry = require('./core/window-registry');
 const windowManager = require('./core/window-manager');
@@ -17,6 +17,8 @@ require('./protocols/sftp');
 require('./protocols/web');
 require('./protocols/local');
 
+if (!app.requestSingleInstanceLock()) app.exit(0);
+
 let mainWindow = null; // 앱의 첫 창(= 일반 종료 로직이 기준으로 삼는 "주 창")
 let isQuitting = false; // before-quit 경로와 window-manager의 "보조 창 닫힘" 세션 정리가 겹치지 않게 함
 
@@ -24,6 +26,7 @@ const ctx = {
   ipcMain,
   app,
   safeStorage,
+  dialog,
   isQuitting: () => isQuitting,
   getMainWindow: () => mainWindow,
   // 아래는 세션(탭)을 지금 표시하고 있는 창으로 이벤트를 라우팅하기 위한 것 —
@@ -45,7 +48,14 @@ ipcMain.handle('ping', () => 'pong');
 wireAll(ctx);
 dialogCore.wire(ctx);
 memoStore.wire(ctx);
-serverStore.wire(ctx);
+const serverStorage = serverStore.wire(ctx);
+
+app.on('second-instance', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+});
 
 // ---------------------------------------------------------------------------
 // 탭 분리/병합(Stage B) — src/main/core/window-manager.js가 실제 로직을 들고 있고,
@@ -162,9 +172,19 @@ app.whenReady().then(() => {
 });
 
 // Phase1 F-502: 프로그램 종료 시 SSH/SQL/RDP/VNC/SFTP/Web 연결을 예외 없이 강제 종료한다.
-app.on('before-quit', () => {
-  isQuitting = true;
-  disconnectAllProtocols();
+let quitRequested = false;
+app.on('before-quit', (event) => {
+  if (isQuitting) return;
+  event.preventDefault();
+  if (quitRequested) return;
+  quitRequested = true;
+  Promise.allSettled([...windowManager.appWindows].map(windowManager.flushServerPersistence))
+    .then(() => serverStorage.drain())
+    .finally(() => {
+      isQuitting = true;
+      disconnectAllProtocols();
+      app.quit();
+    });
 });
 
 app.on('window-all-closed', () => {

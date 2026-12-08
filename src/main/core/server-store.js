@@ -1,44 +1,262 @@
 const path = require('node:path');
 const fs = require('node:fs/promises');
+const { constants } = require('node:fs');
+const { randomUUID } = require('node:crypto');
+const { emptyState, normalizeState, registeredState, mergeStates } = require('./server-state');
+const backup = require('./server-backup');
 
-// 서버 목록 영속화 (F-602) — 호스트/IP/그룹 등 인프라 토폴로지만 저장한다. 비밀번호·passphrase는
-// 어떤 형태로도 저장하지 않는다(F-601). 메모(memo-store.js)와 같은 방식으로 Electron safeStorage
-// (macOS Keychain 등 OS 자격증명 저장소 기반) 암호화 후 userData/servers.dat에 쓴다.
-// 마스터 패스워드 기반 KDF(F-602 원안)와 유휴 잠금(F-603)은 아직 없다 — OS 계정 단위로 보호된다.
-// 특정 프로토콜 소유가 아니라 공용이므로 레지스트리를 쓰지 않고 main.js가 직접 한 번 wire()한다.
+const MAX_DATA = 16 * 1024 * 1024;
+const MAX_FILE = MAX_DATA + 64 * 1024;
+const EXT = 'onegyeok-backup';
 
-function storePath(app) {
-  return path.join(app.getPath('userData'), 'servers.dat');
+async function readLimited(file) {
+  const handle = await fs.open(file, 'r');
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile() || stats.size > MAX_FILE) throw new Error('Invalid server list file size');
+    const data = await handle.readFile();
+    if (data.length > MAX_FILE) throw new Error('Invalid server list file size');
+    return data;
+  } finally {
+    await handle.close();
+  }
+}
+
+async function writeAtomic(file, data) {
+  const tmp = file + '.' + randomUUID() + '.tmp';
+  const handle = await fs.open(tmp, 'wx', 0o600);
+  try {
+    try {
+      await handle.writeFile(data);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await fs.rename(tmp, file);
+  } finally {
+    await fs.unlink(tmp).catch(() => {});
+  }
+}
+
+function encode(data) {
+  const bytes = Buffer.from(JSON.stringify(data));
+  if (bytes.length > MAX_DATA) throw new Error('Server list too large');
+  return bytes;
+}
+
+async function findReadable(file, decrypt) {
+  let primaryInvalid = false;
+  let found = false;
+  for (const candidate of [file, file + '.tmp', file + '.bak']) {
+    let raw;
+    try {
+      raw = await readLimited(candidate);
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+    }
+    found = true;
+    if (raw) {
+      try {
+        const data = normalizeState(JSON.parse(await decrypt(raw)));
+        return { data, raw, recovered: candidate !== file, primaryInvalid, found };
+      } catch {
+        // A missing encryption key is different from a missing server list.
+      }
+    }
+    if (candidate === file) primaryInvalid = true;
+  }
+  return { found, primaryInvalid };
+}
+
+function createStore(directory, legacy, currentProtection) {
+  const legacyFile = path.join(directory, 'servers.dat');
+  const file = currentProtection ? path.join(directory, 'servers-v2.dat') : legacyFile;
+  const protection = currentProtection || legacy;
+  let pending = Promise.resolve();
+  let state;
+  let revision = 0;
+  let previousRaw;
+  let primaryInvalid = false;
+  let unreadable = false;
+  let warning;
+
+  function enqueue(task) {
+    const result = pending.then(task);
+    pending = result.catch(() => {});
+    return result;
+  }
+
+  async function replace(raw) {
+    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+    if (primaryInvalid) {
+      // Keep the damaged file for a later recovery attempt, even after importing a backup.
+      await fs.copyFile(file, file + '.unreadable-' + randomUUID(), constants.COPYFILE_EXCL);
+      primaryInvalid = false;
+    }
+    await writeAtomic(file, raw);
+  }
+
+  async function initialize() {
+    if (state !== undefined) return;
+    state = emptyState();
+    const stored = await findReadable(file, protection.decrypt);
+    primaryInvalid = stored.primaryInvalid;
+    if (stored.data) {
+      state = stored.data;
+      previousRaw = stored.raw;
+      if (stored.recovered) {
+        warning = 'recovered';
+        await replace(stored.raw).catch(() => { warning = 'recovery-save-failed'; });
+      }
+      return;
+    }
+    if (currentProtection && !stored.found) {
+      const original = await findReadable(legacyFile, legacy.decrypt);
+      if (original.data) {
+        state = original.data;
+        warning = original.recovered ? 'recovered' : undefined;
+        try {
+          const raw = await protection.encrypt(encode(state));
+          await replace(raw);
+          previousRaw = raw;
+        } catch {
+          warning = 'migration-failed';
+        }
+        return;
+      }
+      unreadable = original.found;
+    } else {
+      unreadable = stored.found;
+    }
+  }
+
+  function snapshot() {
+    if (unreadable) return { ok: false, error: 'unreadable', revision };
+    return { ok: true, data: state, revision, warning };
+  }
+
+  async function commit(data) {
+    const raw = await protection.encrypt(encode(data));
+    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+    if (previousRaw) await writeAtomic(file + '.bak', previousRaw);
+    await replace(raw);
+    previousRaw = raw;
+    state = data;
+    unreadable = false;
+    warning = undefined;
+    revision++;
+  }
+
+  return {
+    load: () => enqueue(async () => {
+      await initialize();
+      return snapshot();
+    }),
+    save: (value, expected) => enqueue(async () => {
+      await initialize();
+      if (expected !== revision) return { ok: false, error: 'changed' };
+      if (unreadable) return { ok: false, error: 'unreadable' };
+      await commit(normalizeState(value));
+      return { ok: true, revision };
+    }),
+    restore: (value, expected) => enqueue(async () => {
+      await initialize();
+      if (expected !== revision) return { ok: false, error: 'changed' };
+      const restored = registeredState(normalizeState(value));
+      if (!restored.servers.length) return { ok: false, error: 'empty-backup' };
+      const { data, added, skipped } = mergeStates(state, restored);
+      if (added) await commit(data);
+      return { ...snapshot(), added, skipped };
+    }),
+    drain: () => pending,
+  };
 }
 
 function wire(ctx) {
-  const { ipcMain, app, safeStorage } = ctx;
-
-  // 저장된 적이 없으면 null(첫 실행), 읽거나 복호화에 실패해도 null — 렌더러는 빈 목록으로 시작한다.
-  ipcMain.handle('servers:load', async () => {
-    if (!safeStorage.isEncryptionAvailable()) {
-      console.warn('[servers] 이 환경에서는 OS 암호화를 사용할 수 없어 서버 목록을 불러오지 않습니다.');
-      return null;
+  const { ipcMain, app, safeStorage, dialog } = ctx;
+  let store;
+  function current() {
+    if (!store) {
+      const legacy = {
+        encrypt: (bytes) => safeStorage.encryptString(bytes.toString('utf8')),
+        decrypt: (bytes) => safeStorage.decryptString(bytes),
+      };
+      const directory = app.getPath('userData');
+      let currentProtection;
+      if (process.platform === 'win32') {
+        currentProtection = require('./windows-server-protection');
+      } else if (process.platform === 'darwin') {
+        currentProtection = require('./mac-server-protection').createMacServerProtection(directory);
+      }
+      store = createStore(directory, legacy, currentProtection);
     }
+    return store;
+  }
+
+  function handle(channel, action, fallback) {
+    ipcMain.handle(channel, async (...args) => {
+      try {
+        return await action(...args);
+      } catch (error) {
+        console.error('[servers]', channel, error.code || fallback);
+        return { ok: false, error: ['invalid-backup', 'backup-decryption-failed'].includes(error.code) ? error.code : fallback };
+      }
+    });
+  }
+
+  const filters = [{ name: '원격 서버 목록 백업', extensions: [EXT] }];
+  handle('servers:load', () => current().load(), 'unreadable');
+  handle('servers:save', (_event, data, revision) => current().save(data, revision), 'save-failed');
+
+  handle('servers:export', async (event, password, expected) => {
+    if (!backup.validPassword(password, 12)) return { ok: false, error: 'weak-password' };
+    const saved = await current().load();
+    if (!saved.ok) return saved;
+    if (expected !== saved.revision) return { ok: false, error: 'changed' };
+    const data = registeredState(saved.data);
+    if (!data.servers.length) return { ok: false, error: 'empty-list' };
+    const { canceled, filePath } = await dialog.showSaveDialog(ctx.windowForEvent(event), {
+      title: '서버 목록 내보내기',
+      defaultPath: 'onegyeok-servers-' + new Date().toISOString().slice(0, 10) + '.' + EXT,
+      filters,
+      properties: ['showOverwriteConfirmation'],
+    });
+    if (canceled) return { canceled: true };
+    const target = filePath.toLowerCase().endsWith('.' + EXT) ? filePath : filePath + '.' + EXT;
+    // The system may not append a custom extension. Do not replace a different
+    // file than the one the user saw in the overwrite confirmation.
+    if (target !== filePath) {
+      const handle = await fs.open(target, 'wx', 0o600);
+      await handle.close();
+      try {
+        await writeAtomic(target, await backup.encrypt(encode(data), password));
+      } catch (error) {
+        await fs.unlink(target).catch(() => {});
+        throw error;
+      }
+    } else {
+      await writeAtomic(target, await backup.encrypt(encode(data), password));
+    }
+    return { ok: true, count: data.servers.length };
+  }, 'export-failed');
+
+  handle('servers:import', async (event, password, expected) => {
+    if (!backup.validPassword(password)) return { ok: false, error: 'invalid-backup' };
+    const { canceled, filePaths } = await dialog.showOpenDialog(ctx.windowForEvent(event), {
+      title: '서버 목록 가져오기', filters, properties: ['openFile'],
+    });
+    if (canceled) return { canceled: true };
+    const data = await backup.decrypt(await readLimited(filePaths[0]), password);
+    let parsed;
     try {
-      const raw = await fs.readFile(storePath(app));
-      return JSON.parse(safeStorage.decryptString(raw));
-    } catch (err) {
-      if (err.code !== 'ENOENT') console.error('[servers] 서버 목록을 읽지 못했습니다:', err.message);
-      return null;
+      parsed = normalizeState(JSON.parse(data));
+    } catch {
+      return { ok: false, error: 'invalid-backup' };
     }
-  });
+    return current().restore(parsed, expected);
+  }, 'import-failed');
 
-  ipcMain.handle('servers:save', async (_event, data) => {
-    if (!data || !Array.isArray(data.servers)) return { ok: false, error: 'invalid-data' };
-    if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'encryption-unavailable' };
-    const file = storePath(app);
-    const tmp = file + '.tmp';
-    await fs.mkdir(app.getPath('userData'), { recursive: true });
-    await fs.writeFile(tmp, safeStorage.encryptString(JSON.stringify(data)));
-    await fs.rename(tmp, file); // 쓰는 도중 종료돼도 기존 파일이 깨지지 않게 교체 방식으로 저장
-    return { ok: true };
-  });
+  return { drain: () => store ? store.drain() : Promise.resolve() };
 }
 
-module.exports = { wire };
+module.exports = { wire, createStore };

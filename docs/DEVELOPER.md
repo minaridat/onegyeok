@@ -131,7 +131,7 @@ npm run dist:win              # 네이티브 헬퍼 정적 빌드 → electron-b
 | RDP | **FreeRDP 3.32.1**(`libfreerdp3`)을 직접 링크한 C 네이티브 헬퍼 — 화면은 IPC로 `<canvas>`에 렌더링 |
 | VNC | **LibVNCServer 0.9.15**(`libvncclient`)을 직접 링크한 C 네이티브 헬퍼 |
 | Web | Electron `<webview>`(메모리 전용 파티션, 부착 검증·http(s)만 허용) |
-| 저장소 / 암호화 | Electron `safeStorage`(OS 키체인) — 서버 목록 `servers.dat`, 메모 `memos.json` |
+| 저장소 / 암호화 | 서버 목록 — Windows는 PC 단위 DPAPI(`servers-v2.dat`), macOS는 사용자 전용 앱 키(`.server-list-key/key`)와 AES-256-GCM(`servers-v2.dat`). 두 플랫폼 모두 기존 `servers.dat`는 읽을 수 있을 때 자동 이전하고 보존한다. 메모(`memos.json`)는 `safeStorage`. 서버 목록 백업 파일은 scrypt와 AES-256-GCM. |
 | 패키징 | `electron-builder` 26 → macOS arm64 `.dmg`(최소 macOS 15.0), Windows x64 NSIS `.exe` |
 | 네이티브 빌드 | `clang` + `pkg-config` Makefile, 배포용은 OpenSSL 3.5 / FreeRDP / libvncclient를 `cmake`+`ninja`로 **정적 빌드**(`scripts/mac/build-native-deps.sh`), Windows는 MSVC `/MT` 정적 빌드(`scripts/win/`) |
 

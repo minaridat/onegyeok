@@ -18,7 +18,9 @@ contextBridge.exposeInMainWorld('onegyeok', {
 
   servers: {
     load: () => ipcRenderer.invoke('servers:load'),
-    save: (data) => ipcRenderer.invoke('servers:save', data),
+    save: (data, revision) => ipcRenderer.invoke('servers:save', data, revision),
+    export: (password, revision) => ipcRenderer.invoke('servers:export', password, revision),
+    import: (password, revision) => ipcRenderer.invoke('servers:import', password, revision),
   },
 
   pickKeyFile: () => ipcRenderer.invoke('dialog:pick-key-file'),
